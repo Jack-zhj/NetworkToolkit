@@ -1,0 +1,19 @@
+# 构建缓存 / 中间产物
+build/
+build_launcher/
+dist/
+dist_single/
+
+# 启动器解压后的运行时目录（只保留单文件 exe）
+dist_release/NetworkToolkit/
+
+# 用户数据与历史记录
+history_record/
+
+# 临时文件
+*.tmp
+*.old
+*.log
+*.class
+.DS_Store
+Thumbs.db

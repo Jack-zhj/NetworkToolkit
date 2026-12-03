@@ -1,0 +1,74 @@
+================================================================
+  万能网络小工具 v5.0.8（Java Swing 优化版）
+================================================================
+
+【运行】
+  双击 NetworkToolkit.exe 即可运行，无需安装 Java。
+  该 exe 为单文件启动器，内含全部依赖（加密存储）。首次双击会在 exe 所在目录
+  自动创建 NetworkToolkit\ 文件夹并释放运行所需文件，之后直接启动，不再重复释放。
+  系统要求：Windows 10 / 11，64 位（内置 JDK 25 裁剪运行时）。
+
+  解压后的 NetworkToolkit\ 目录默认只显示两项：
+    - history_record\   接口配置（默认为空，不自带任何配置）
+    - NetworkToolkit.exe  真正的程序
+  app\、runtime\、docs\、使用说明.txt 等依赖文件已设为「隐藏 + 系统」属性，
+  在资源管理器默认视图下不可见（无需手动处理，请勿删除该文件夹）。
+
+  版本：exe 文件属性中的版本号与程序界面标题一致，每次发布自动递增。
+  作者：夸父逐日小分队；界面右上角「技术支持」点击可查看联系方式。
+
+【功能】
+  Ping / Telnet / Tracert / DNS / CURL / URL拨测 / API测试 / IP计算器 / IP分配
+
+【v5.0 本次更新】
+  1. 修复乱码与小方框：
+     - 全局字体替换为含中文字形的系统字体（微软雅黑/宋体自动适配），
+       输出区、API 测试器各文本区中文不再显示为方框。
+
+  2. API 测试器全面增强：
+     - 支持全部 HTTP 方法：GET/POST/PUT/DELETE/PATCH/HEAD/OPTIONS/TRACE；
+     - 支持 6 种 Body 类型：NONE/JSON/FORM/MULTIPART/TEXT/XML；
+     - 参数分类：Query 参数、Path 参数（{id} 占位符）、Cookie、表单字段；
+     - 可配置超时秒数，并显示"实际请求报文"预览；
+     - 内置 15 个接口类型的完整样例，一键加载；
+     - 程序内「接口样例说明」按钮 + docs\ 目录下完整配置说明文档（含请求/响应报文样例与 curl 对照）。
+
+  3. Call History 配置管理：
+     - 列表项支持右键菜单：打开 / 重命名 / 复制副本 / 删除；
+     - 右键时自动选中点击的条目，占位提示行不可操作；
+     - 重命名与复制会净化名称防路径穿越，同名时询问是否覆盖；
+     - 底部同时提供 Refresh / Load / Rename / Duplicate / Delete 按钮。
+
+  4. 稳定性与安全性（此前修复）：
+     - 全部耗时操作后台线程执行，HTTP 统一 10 秒超时，界面不假死；
+     - ping/tracert 参数数组执行 + 主机白名单，杜绝命令注入；
+     - HTTPS 证书校验默认开启，跳过验证需手动勾选并有警示；
+     - 保存配置时令牌/密钥自动脱敏；配置名净化防路径穿越；
+     - 响应编码下拉框真正参与解码；版本统一 v5.0。
+
+  5. 隐私：
+     - 不再默认自带任何历史调用报文配置，交付包 history_record\ 为空；
+     - 所有配置均由用户使用时自行保存，令牌/密钥默认脱敏。
+
+  6. 体积：
+     - jlink 裁剪运行时 120MB → 48MB，整体 48MB（原版 241MB）。
+
+【目录结构】
+  NetworkToolkit.exe        主程序
+  app\                      程序与业务 JAR
+  runtime\                  裁剪后的 JDK 25 运行时
+  history_record\           接口配置（默认为空，用户保存时生成）
+  docs\                     API 接口配置说明与报文样例
+  使用说明.txt              本文件
+
+【源码与重建】
+  源码：工作区 NetworkToolkit_v4.9\src\（含 Fonts.java / ApiSamples.java / Net.java 等）
+  编译：javac -encoding UTF-8 -d build\classes src\*.java
+  打包：jar → jlink --add-modules java.desktop,java.logging,java.prefs,java.net.http,jdk.crypto.cryptoki
+        → jpackage --type app-image
+
+【注意】
+  - 程序不自带任何历史配置；如需接口样例，请用 API 测试器的「快速样例」下拉框加载，
+    样例中的令牌均为占位符，需替换为自己的真实值；
+  - 保存配置时默认脱敏，如需保留明文需自行勾选「保存凭据到配置」；
+  - 原版含明文令牌的备份（D:\应用软件\NetworkToolkit_backup_*）请勿外发。

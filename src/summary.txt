@@ -1,0 +1,9 @@
+Summary for D:/应用软件/NetworkToolkit_Portable_v4.8_Updated/app/NetworkToolkitGUI_latest.jar
+Decompiled with CFR 0.152
+
+
+NetworkToolkitGUI
+----------------------------
+
+formatJSON(java.lang.String )
+  Unable to fully structure code
