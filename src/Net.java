@@ -33,6 +33,13 @@ import javax.net.ssl.X509TrustManager;
 final class Net {
     static final int TIMEOUT_MS = 10000;
 
+    static {
+        // JDK HttpClient 会强制覆盖 endpointIdentificationAlgorithm=HTTPS。
+        // 这里先关闭其内置主机名校验，再由本类按 spec.sslVerify() 显式控制：
+        // 校验开启时设置 HTTPS，跳过时保持 null，从而让“免SSL”真正生效。
+        System.setProperty("jdk.internal.httpclient.disableHostnameVerification", "true");
+    }
+
     private Net() {
     }
 
@@ -221,12 +228,17 @@ final class Net {
         HttpClient.Builder builder = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofMillis(spec.timeoutMs()))
                 .followRedirects(HttpClient.Redirect.NORMAL);
-        if (!spec.sslVerify()) {
+        SSLParameters sslParams = new SSLParameters();
+        if (spec.sslVerify()) {
+            // 正常模式：保留默认信任链，并显式启用 HTTPS 主机名校验
+            sslParams.setEndpointIdentificationAlgorithm("HTTPS");
+            builder.sslParameters(sslParams);
+        } else {
+            // 免 SSL 模式：信任所有证书，并关闭主机名校验（内网自签 / IP 证书场景）
             SSLContext ctx = SSLContext.getInstance("TLS");
             ctx.init(null, new TrustManager[]{TRUST_ALL}, new SecureRandom());
-            SSLParameters params = new SSLParameters();
-            params.setEndpointIdentificationAlgorithm(null);
-            builder.sslContext(ctx).sslParameters(params);
+            sslParams.setEndpointIdentificationAlgorithm(null);
+            builder.sslContext(ctx).sslParameters(sslParams);
         }
 
         HttpRequest.Builder requestBuilder = HttpRequest.newBuilder(uri)

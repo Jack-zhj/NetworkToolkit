@@ -102,6 +102,8 @@ public class NetworkToolkitGUI extends JFrame {
 
     public static void main(String[] args) {
         System.setProperty("sun.java2d.d3d", "false");
+        // HttpClient 在类初始化时读取该开关；提前设置，由 Net 按请求显式控制是否校验主机名。
+        System.setProperty("jdk.internal.httpclient.disableHostnameVerification", "true");
         try {
             UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
         } catch (Exception ignored) {
@@ -574,16 +576,60 @@ public class NetworkToolkitGUI extends JFrame {
         attachOutput(panel, form);
     }
 
-    private static String normalizeHost(String raw) {
+    /** 从域名、IP、URL、host:port 中提取真正用于 DNS 解析的主机名。 */
+    private static String extractHost(String raw) {
         String value = raw == null ? "" : raw.trim();
-        if (value.toLowerCase().startsWith("http://") || value.toLowerCase().startsWith("https://")) {
+        if (value.isEmpty()) {
+            return "";
+        }
+        String lower = value.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("http://") || lower.startsWith("https://")) {
             try {
-                return URI.create(value).toURL().getHost();
+                URI uri = URI.create(value);
+                if (uri.getHost() != null) {
+                    return uri.getHost().replace("[", "").replace("]", "");
+                }
+                if (uri.getRawAuthority() != null) {
+                    return authorityHost(uri.getRawAuthority());
+                }
             } catch (Exception ignored) {
-                return value;
+                // 继续按普通文本处理
             }
         }
+        return authorityHost(value);
+    }
+
+    private static String authorityHost(String authority) {
+        String value = authority == null ? "" : authority.trim();
+        int at = value.lastIndexOf('@');
+        if (at >= 0) {
+            value = value.substring(at + 1);
+        }
+        if (value.startsWith("[")) {
+            int end = value.indexOf(']');
+            return end > 0 ? value.substring(1, end) : value;
+        }
+        int slash = value.indexOf('/');
+        if (slash > 0) {
+            value = value.substring(0, slash);
+        }
+        int question = value.indexOf('?');
+        if (question > 0) {
+            value = value.substring(0, question);
+        }
+        int hash = value.indexOf('#');
+        if (hash > 0) {
+            value = value.substring(0, hash);
+        }
+        int colon = value.lastIndexOf(':');
+        if (colon > 0 && value.substring(colon + 1).matches("\\d+")) {
+            return value.substring(0, colon);
+        }
         return value;
+    }
+
+    private static String normalizeHost(String raw) {
+        return extractHost(raw);
     }
 
     private void runPing(String host, int count) {
@@ -685,7 +731,7 @@ public class NetworkToolkitGUI extends JFrame {
 
     private void dnsPanel() {
         JPanel panel = toolPanel("域名解析", "DNS正向/反向解析");
-        JTextField input = placeholder("输入域名或IP地址");
+        JTextField input = placeholder("输入域名、IP或URL（如 https://4a.qhdx.com/index）");
         JRadioButton forward = new JRadioButton("正向解析 (域名→IP)", true);
         JRadioButton reverse = new JRadioButton("反向解析 (IP→域名)");
         ButtonGroup group = new ButtonGroup();
@@ -722,12 +768,14 @@ public class NetworkToolkitGUI extends JFrame {
 
     private void runDns(String input, boolean forward) {
         clearOutput();
+        String target = extractHost(input);
         appendOutput("开始DNS解析...\n输入: " + input + "\n类型: " + (forward ? "正向解析" : "反向解析")
+                + "\n解析目标: " + target + (target.equals(input) ? "" : "（已从输入中提取主机名）")
                 + "\n" + "=".repeat(50) + "\n\n", Color.BLACK);
         executor.submit(() -> {
             try {
                 if (forward) {
-                    InetAddress[] addresses = InetAddress.getAllByName(input);
+                    InetAddress[] addresses = InetAddress.getAllByName(target);
                     appendOutput("解析结果:\n", Color.BLACK);
                     for (int i = 0; i < addresses.length; i++) {
                         appendOutput((i + 1) + ". IP地址: " + addresses[i].getHostAddress() + "\n", SUCCESS);
@@ -735,10 +783,10 @@ public class NetworkToolkitGUI extends JFrame {
                     }
                     appendOutput("\n共解析到 " + addresses.length + " 个IP地址\n", Color.BLACK);
                 } else {
-                    String host = InetAddress.getByName(input).getCanonicalHostName();
-                    appendOutput("解析结果:\nIP地址: " + input + "\n", Color.BLACK);
-                    appendOutput(host.equals(input) ? "域名: 无（可能没有PTR记录）\n" : "域名: " + host + "\n",
-                            host.equals(input) ? WARNING : SUCCESS);
+                    String host = InetAddress.getByName(target).getCanonicalHostName();
+                    appendOutput("解析结果:\nIP地址: " + target + "\n", Color.BLACK);
+                    appendOutput(host.equals(target) ? "域名: 无（可能没有PTR记录）\n" : "域名: " + host + "\n",
+                            host.equals(target) ? WARNING : SUCCESS);
                 }
                 appendOutput("\n" + "=".repeat(50) + "\n✓ DNS解析完成\n", SUCCESS);
             } catch (Exception ex) {
@@ -1080,8 +1128,8 @@ public class NetworkToolkitGUI extends JFrame {
 
     private void ipCalculatorPanel() {
         JPanel panel = toolPanel("IP地址计算器", "计算子网掩码、网络地址、网关与可用IP");
-        JTextField ipField = placeholder("输入IP地址（如 192.168.1.100）");
-        JTextField maskField = placeholder("输入掩码或CIDR（如 255.255.255.0 或 24）");
+        JTextField ipField = placeholder("输入IP地址或 IP/CIDR（如 192.168.1.100 或 135.202.43.252/24）");
+        JTextField maskField = placeholder("输入掩码或CIDR（如 255.255.255.0 或 24；填 IP/CIDR 时可留空）");
         JPanel form = new JPanel(new GridBagLayout());
         GridBagConstraints c = new GridBagConstraints();
         c.fill = GridBagConstraints.HORIZONTAL;
@@ -1096,8 +1144,8 @@ public class NetworkToolkitGUI extends JFrame {
         button.addActionListener(e -> {
             String ip = ipField.getText().trim();
             String mask = maskField.getText().trim();
-            if (ip.isEmpty() || mask.isEmpty()) {
-                JOptionPane.showMessageDialog(this, "请输入IP地址和子网掩码！", "错误", JOptionPane.ERROR_MESSAGE);
+            if (ip.isEmpty() || (mask.isEmpty() && !ip.contains("/"))) {
+                JOptionPane.showMessageDialog(this, "请输入IP地址及子网掩码，或直接使用 IP/CIDR！", "错误", JOptionPane.ERROR_MESSAGE);
                 return;
             }
             runIpCalculator(ip, mask);
@@ -1105,48 +1153,50 @@ public class NetworkToolkitGUI extends JFrame {
         attachOutput(panel, form);
     }
 
-    private void runIpCalculator(String ip, String maskText) {
+    private void runIpCalculator(String ipInput, String maskInput) {
+        String ip = ipInput == null ? "" : ipInput.trim();
+        String maskText = maskInput == null ? "" : maskInput.trim();
+        if (ip.contains("/")) {
+            String[] parts = ip.split("/", 2);
+            ip = parts[0].trim();
+            if (maskText.isEmpty()) {
+                maskText = parts[1].trim();
+            }
+        }
+        final String finalIp = ip;
+        final String finalMask = maskText;
         clearOutput();
-        appendOutput("开始IP地址计算...\nIP地址: " + ip + "\n子网掩码: " + maskText + "\n" + "=".repeat(50) + "\n\n", Color.BLACK);
+        appendOutput("开始IP地址计算...\n输入IP: " + finalIp + "\n输入掩码: " + finalMask
+                + "\n" + "=".repeat(50) + "\n\n", Color.BLACK);
         executor.submit(() -> {
             try {
-                if (!isValidIp(ip)) {
+                if (!isValidIp(finalIp)) {
                     appendOutput("✗ IP地址格式错误！\n", DANGER);
                     return;
                 }
-                int prefix;
-                if (maskText.contains(".")) {
-                    if (!isValidIp(maskText)) {
-                        appendOutput("✗ 子网掩码格式错误！\n", DANGER);
-                        return;
-                    }
-                    prefix = maskToCidr(maskText);
-                    if (prefix < 0) {
-                        appendOutput("✗ 无效的子网掩码！\n", DANGER);
-                        return;
-                    }
-                } else {
-                    prefix = Integer.parseInt(maskText);
-                    if (prefix < 0 || prefix > 32) {
-                        appendOutput("✗ CIDR前缀必须在0-32之间！\n", DANGER);
-                        return;
-                    }
+                int prefix = parsePrefix(finalMask);
+                if (prefix < 0) {
+                    appendOutput("✗ 子网掩码或CIDR无效，前缀须为 0-32！\n", DANGER);
+                    return;
                 }
-                long address = ipToLong(ip);
-                long mask = prefix == 0 ? 0 : (0xFFFFFFFFL << (32 - prefix)) & 0xFFFFFFFFL;
-                long network = address & mask;
-                long broadcast = network | (~mask & 0xFFFFFFFFL);
-                long first = network + 1;
-                long last = broadcast - 1;
-                long usable = Math.max(0, last - first + 1);
+                IpNetwork net = analyzeIp(finalIp, prefix);
                 appendOutput("计算结果:\n", SUCCESS);
-                appendOutput("原始IP地址:    " + ip + "\n", Color.BLACK);
-                appendOutput("子网掩码:      " + longToIp(mask) + " (CIDR: /" + prefix + ")\n", Color.BLACK);
-                appendOutput("网络地址:      " + longToIp(network) + "\n", Color.BLACK);
-                appendOutput("广播地址:      " + longToIp(broadcast) + "\n", Color.BLACK);
-                appendOutput("网关(推荐):    " + longToIp(first) + "\n", PRIMARY);
-                appendOutput("可用IP范围:    " + longToIp(first) + " ~ " + longToIp(last) + "\n", Color.BLACK);
-                appendOutput("可用IP数量:    " + usable + "\n", Color.BLACK);
+                appendOutput("输入地址:      " + finalIp + "\n", Color.BLACK);
+                appendOutput("地址类型:      " + net.type() + "\n", net.type().equals("主机地址") ? SUCCESS : WARNING);
+                appendOutput("所属网段:      " + longToIp(net.network()) + "/" + prefix + "\n", PRIMARY);
+                appendOutput("子网掩码:      " + longToIp(net.mask()) + " (CIDR: /" + prefix + ")\n", Color.BLACK);
+                appendOutput("反掩码:        " + longToIp(~net.mask() & 0xFFFFFFFFL) + "\n", Color.BLACK);
+                appendOutput("网络地址:      " + longToIp(net.network()) + "\n", Color.BLACK);
+                appendOutput("广播地址:      " + longToIp(net.broadcast()) + "\n", Color.BLACK);
+                appendOutput("网关(推荐):    " + longToIp(net.first()) + "\n", PRIMARY);
+                appendOutput("可用IP范围:    " + longToIp(net.first()) + " ~ " + longToIp(net.last()) + "\n", Color.BLACK);
+                appendOutput("可用IP数量:    " + net.usable() + "\n", Color.BLACK);
+                appendOutput("主机号(偏移):  " + net.hostNumber() + "\n", Color.BLACK);
+                if (net.type().equals("主机地址") || net.type().equals("点对点链路地址")) {
+                    appendOutput("子网内位置:    第 " + net.hostNumber() + " / " + net.usable() + " 个可用地址\n", SUCCESS);
+                } else {
+                    appendOutput("子网内位置:    该地址不可作为普通主机地址\n", WARNING);
+                }
                 appendOutput("\n" + "=".repeat(50) + "\n✓ 计算完成\n", SUCCESS);
             } catch (Exception ex) {
                 appendOutput("\n错误: " + ex.getMessage() + "\n", DANGER);
@@ -1156,17 +1206,19 @@ public class NetworkToolkitGUI extends JFrame {
 
     private void ipAllocationPanel() {
         JPanel panel = toolPanel("IP地址分配规划", "规划网段的IP地址分配");
-        JTextField cidrField = placeholder("输入CIDR网段（如 192.168.1.0/24）");
+        JTextField cidrField = placeholder("输入IP/CIDR（如 135.202.43.252/24）");
         JSpinner devices = new JSpinner(new SpinnerNumberModel(10, 1, 1000, 1));
+        JCheckBox fromInput = new JCheckBox("从输入地址开始分配", false);
         JPanel form = new JPanel(new GridBagLayout());
         GridBagConstraints c = new GridBagConstraints();
         c.fill = GridBagConstraints.HORIZONTAL;
-        addRow(form, c, "CIDR网段:", cidrField, 0, 1.0);
+        addRow(form, c, "IP/CIDR:", cidrField, 0, 1.0);
         addRow(form, c, "设备数量:", devices, 1, 0.3);
+        addRow(form, c, "分配起点:", fromInput, 2, 1.0);
         JButton button = runButton();
         c.gridx = 2;
         c.gridy = 0;
-        c.gridheight = 2;
+        c.gridheight = 3;
         c.insets = new Insets(5, 15, 5, 5);
         form.add(button, c);
         button.addActionListener(e -> {
@@ -1175,46 +1227,74 @@ public class NetworkToolkitGUI extends JFrame {
                 JOptionPane.showMessageDialog(this, "请输入 CIDR 格式（IP/位数）！", "错误", JOptionPane.ERROR_MESSAGE);
                 return;
             }
-            runIpAllocation(cidr, (Integer) devices.getValue());
+            runIpAllocation(cidr, (Integer) devices.getValue(), fromInput.isSelected());
         });
         attachOutput(panel, form);
     }
 
-    private void runIpAllocation(String cidr, int devices) {
+    private void runIpAllocation(String cidr, int devices, boolean fromInput) {
         clearOutput();
-        appendOutput("开始IP地址分配规划...\nCIDR网段: " + cidr + "\n设备数量: " + devices + "\n" + "=".repeat(50) + "\n\n", Color.BLACK);
+        appendOutput("开始IP地址分配规划...\n输入: " + cidr + "\n设备数量: " + devices
+                + "\n分配起点: " + (fromInput ? "输入地址" : "网段首个可用地址")
+                + "\n" + "=".repeat(50) + "\n\n", Color.BLACK);
         executor.submit(() -> {
             try {
                 String[] parts = cidr.split("/", 2);
+                if (parts.length != 2) {
+                    appendOutput("✗ 请输入 IP/前缀 格式！\n", DANGER);
+                    return;
+                }
                 String ip = parts[0].trim();
-                int prefix = Integer.parseInt(parts[1].trim());
-                if (!isValidIp(ip) || prefix < 0 || prefix > 32) {
+                int prefix = parsePrefix(parts[1]);
+                if (!isValidIp(ip) || prefix < 0) {
                     appendOutput("✗ IP地址或CIDR前缀格式错误！\n", DANGER);
                     return;
                 }
-                long address = ipToLong(ip);
-                long mask = prefix == 0 ? 0 : (0xFFFFFFFFL << (32 - prefix)) & 0xFFFFFFFFL;
-                long network = address & mask;
-                if (network != address) {
-                    appendOutput("⚠ 注意: " + ip + " 不是网络地址\n", WARNING);
-                    appendOutput("正确的网络地址: " + longToIp(network) + "/" + prefix + "\n", WARNING);
+                IpNetwork net = analyzeIp(ip, prefix);
+                appendOutput("地址分析:\n", SUCCESS);
+                appendOutput("输入地址:      " + ip + "\n", Color.BLACK);
+                appendOutput("地址类型:      " + net.type() + "\n", net.type().equals("主机地址") ? SUCCESS : WARNING);
+                appendOutput("所属网段:      " + longToIp(net.network()) + "/" + prefix + "\n", PRIMARY);
+                appendOutput("子网掩码:      " + longToIp(net.mask()) + "\n", Color.BLACK);
+                appendOutput("广播地址:      " + longToIp(net.broadcast()) + "\n", Color.BLACK);
+                appendOutput("可用IP范围:    " + longToIp(net.first()) + " ~ " + longToIp(net.last()) + "\n", Color.BLACK);
+                appendOutput("可用IP数量:    " + net.usable() + "\n", Color.BLACK);
+                appendOutput("主机号(偏移):  " + net.hostNumber() + "\n", Color.BLACK);
+                if (net.type().equals("主机地址") || net.type().equals("点对点链路地址")) {
+                    appendOutput("子网内位置:    第 " + net.hostNumber() + " / " + net.usable() + " 个可用地址\n", SUCCESS);
+                } else {
+                    appendOutput("子网内位置:    该地址不可作为普通主机地址\n", WARNING);
                 }
-                long broadcast = network | (~mask & 0xFFFFFFFFL);
-                long first = network + 1;
-                long last = broadcast - 1;
-                long usable = prefix >= 31 ? 2L : Math.max(0, last - first + 1);
-                if (devices > usable) {
-                    appendOutput("✗ 设备数量(" + devices + ")超过可用IP数量(" + usable + ")！\n", DANGER);
+                appendOutput("\n", Color.BLACK);
+
+                boolean startAtInput = fromInput
+                        && (net.type().equals("主机地址") || net.type().equals("点对点链路地址"));
+                if (fromInput && !startAtInput) {
+                    appendOutput("⚠ 输入地址不可作为起点，已从网段首个可用地址开始。\n", WARNING);
+                }
+                long start = startAtInput ? net.address() : net.first();
+                long remaining = Math.max(0, net.last() - start + 1);
+                if (devices > remaining) {
+                    appendOutput("✗ 设备数量(" + devices + ")超过从起点开始的可用IP数量(" + remaining + ")！\n", DANGER);
                     return;
                 }
-                appendOutput("网段信息:\n网络地址: " + longToIp(network) + "/" + prefix
-                        + "\n广播地址: " + longToIp(broadcast) + "\n可用IP总数: " + usable + "\n\n", SUCCESS);
                 appendOutput("IP分配表:\n", SUCCESS);
                 appendOutput(String.format("%-6s %-20s %-20s\n", "序号", "IP地址", "用途建议"), Color.BLACK);
                 appendOutput("-".repeat(50) + "\n", Color.BLACK);
                 for (int i = 0; i < devices; i++) {
-                    long assigned = prefix >= 31 ? network + i : first + i;
-                    String usage = i == 0 ? "网关/Gateway" : i == 1 ? "DNS服务1" : i == 2 ? "DNS服务2" : "终端设备" + (i - 2);
+                    long assigned = start + i;
+                    String usage;
+                    if (startAtInput && i == 0) {
+                        usage = "输入地址/起点";
+                    } else if (assigned == net.first()) {
+                        usage = "网关/Gateway";
+                    } else if (assigned == net.first() + 1) {
+                        usage = "DNS服务1";
+                    } else if (assigned == net.first() + 2) {
+                        usage = "DNS服务2";
+                    } else {
+                        usage = "终端设备" + (assigned - net.first() - 2);
+                    }
                     appendOutput(String.format(Locale.ROOT, "%-6d %-20s %-20s\n", i + 1, longToIp(assigned), usage), Color.BLACK);
                 }
                 appendOutput("\n" + "=".repeat(50) + "\n✓ IP分配规划完成\n", SUCCESS);
@@ -1222,6 +1302,52 @@ public class NetworkToolkitGUI extends JFrame {
                 appendOutput("\n错误: " + ex.getMessage() + "\n", DANGER);
             }
         });
+    }
+
+    /** IP 子网计算结果：同时保留原始地址与所在网段，避免只给出“大网段”。 */
+    private record IpNetwork(long address, long mask, int prefix, long network, long broadcast,
+                             long first, long last, long usable, long hostNumber, String type) {
+    }
+
+    private static int parsePrefix(String maskText) {
+        String value = maskText == null ? "" : maskText.trim();
+        if (value.isEmpty()) {
+            return -1;
+        }
+        try {
+            if (value.contains(".")) {
+                return isValidIp(value) ? maskToCidr(value) : -1;
+            }
+            int prefix = Integer.parseInt(value);
+            return prefix >= 0 && prefix <= 32 ? prefix : -1;
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    private static IpNetwork analyzeIp(String ip, int prefix) {
+        long address = ipToLong(ip);
+        long mask = prefix == 0 ? 0 : (0xFFFFFFFFL << (32 - prefix)) & 0xFFFFFFFFL;
+        long network = address & mask;
+        long broadcast = network | (~mask & 0xFFFFFFFFL);
+        long first = prefix >= 31 ? network : network + 1;
+        long last = prefix >= 32 ? network : broadcast;
+        long usable = prefix >= 32 ? 1 : last - first + 1;
+        long hostNumber = address - network;
+        String type;
+        if (prefix >= 32) {
+            type = "单主机网段";
+        } else if (prefix == 31) {
+            type = "点对点链路地址";
+        } else if (address == network) {
+            type = "网络地址";
+        } else if (address == broadcast) {
+            type = "广播地址";
+        } else {
+            type = "主机地址";
+        }
+        return new IpNetwork(address, mask, prefix, network, broadcast,
+                first, last, usable, hostNumber, type);
     }
 
     private static boolean isValidIp(String value) {
